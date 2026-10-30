@@ -193,6 +193,13 @@ class Archive:
             if it.record is not None:
                 return [it]
 
+            print(
+                f"Info: skipping streams '{net}.{sta}.{loc}.{cha}' - "
+                f"incomplete data: no records found in time window "
+                f"{time2str(begin)}~{time2str(end)}",
+                file=sys.stderr,
+            )
+
         return []
 
     def location(self, rt, net, sta, loc, cha):
@@ -299,6 +306,9 @@ class StreamIterator:
         workdir, file = ar.location(begin, net, sta, loc, cha)
         self.file = workdir + file
         # print "Starting at file %s" % self.file
+
+        self.record = None
+        self.index = None
 
         while begin < end:
             self.record, self.index = ar.findIndex(begin, end, self.file)
