@@ -78,7 +78,7 @@ App::App(int argc, char **argv)
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 void App::printUsage() const {
 	std::cout << "Usage:"  << std::endl << "  scautoloc [options]" << std::endl << std::endl
-	     << "Associator of P-phase picks for locating seismic events." << std::endl;
+	     << "Associator of P and S phase picks for locating seismic events." << std::endl;
 
 	Seiscomp::Client::Application::printUsage();
 
@@ -290,6 +290,9 @@ bool App::validateParameters() {
 		_config.useManualOrigins = true;
 
 	_config.allowRejectedPicks = commandline().hasOption("allow-rejected-picks");
+
+	try { _config.associatePicksWithoutAmplitude = configGetBool("autoloc.associatePicksWithoutAmplitude"); }
+	catch (...) { _config.associatePicksWithoutAmplitude = false; }
 
 	if ( commandline().hasOption("use-imported-origins") )
 		_config.useImportedOrigins = true;

@@ -49,6 +49,11 @@ Associator::Associator()
 	_phases.push_back( Phase("PKiKP", 30, 120) );
 	_phases.push_back( Phase("SKKP", 110, 152) );
 
+	// S phases
+	_phases.push_back( Phase("S",      0, 180) );
+	_phases.push_back( Phase("ScS",   25,  55) );
+	_phases.push_back( Phase("SS",    60, 160) );
+
 	// TODO: make the phase set configurable
 }
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
@@ -142,7 +147,7 @@ Associator::feed(const Pick* pick)
 
 			// TODO: make this configurable
 //			if (origin->definingPhaseCount() < (phase.code == "P" ? 8 : 30))
-			if (origin_score < (phase.code == "P" ? 20 : 50))
+			if (origin_score < (phase.code == "P" || phase.code == "S" ? 20 : 50))
 				continue;
 
 			if (delta < phase.dmin || delta > phase.dmax)
@@ -170,6 +175,25 @@ Associator::feed(const Pick* pick)
 				// Weight residuals at regional distances
 				// "a bit" lower. This is quite hackish!
 				x = 1 + 0.6*exp(-0.003*delta*delta) + 0.5*exp(-0.03*(15-delta)*(15-delta));
+			}
+			else if (phase.code == "S") {
+				// try direct S first, then SK phases (SKS etc.)
+				for (const auto& tt: *ttlist) {
+					if (tt.phase == "S") {
+						ttime = tt.time;
+						break;
+					}
+				}
+				if (ttime == -1) {
+					for (const auto& tt: *ttlist) {
+						if (tt.phase.substr(0,2) == "SK") {
+							ttime = tt.time;
+							break;
+						}
+					}
+				}
+				// Weight residuals at regional distances
+				x = 1 + 0.6*exp(-0.003*delta*delta);
 			}
 			else {
 				for (const auto& tt: *ttlist) {

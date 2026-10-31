@@ -29,7 +29,7 @@ namespace Autoloc {
 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-static bool valid(const Pick *pick)
+static bool valid(const Pick *pick, bool associatePicksWithoutAmplitude)
 {
 	// don't look any further at a pick for which we don't have station info
 	if ( ! pick->station())
@@ -45,10 +45,11 @@ static bool valid(const Pick *pick)
 		if (pick->snr > 1.0E7)
 			// If SNR is so high, something *must* be wrong
 			SEISCOMP_WARNING("Pick %s with snr of %g was rejected", pick->label.c_str(), pick->snr);
-		return false;
+		if ( ! associatePicksWithoutAmplitude)
+			return false;
 	}
 
-	if ( ! hasAmplitude(pick))
+	if ( ! hasAmplitude(pick) && ! associatePicksWithoutAmplitude)
 		return false;
 
 	return true;
@@ -422,8 +423,10 @@ bool Autoloc3::feed(const Pick *pick)
 	// Currently we require amplitudes to be present.
 	// Otherwise the pick is ignored for the time being,
 	// and processed once the amplitudes are present.
+	// With autoloc.associatePicksWithoutAmplitude = true, picks
+	// without matching amplitude types are still processed.
 	if ( automatic(pick) ) {
-		if ( ! hasAmplitude(pick)) {
+		if ( ! hasAmplitude(pick) && !_config.associatePicksWithoutAmplitude) {
 			if (isnew)
 				SEISCOMP_DEBUG("process pick %s waiting for amplitude",
 					       pick->label.c_str());
@@ -697,12 +700,16 @@ bool Autoloc3::_log(const Pick *pick)
 
 
 
+// Forward declarations for pick phase-hint helpers (defined near end of file).
+static bool pickIsSPhase(const Pick *pick);
+static bool pickIsPPhase(const Pick *pick);
+
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 static bool mightBeAssociated(const Pick *pick, const Origin *origin)
 {
 	// a crude first check
 	double dt = pick->time - origin->time;
-	if (dt < -10 || dt > 1300)
+	if (dt < -10 || dt > 2000)
 		return false;
 	return true;
 }
@@ -715,6 +722,10 @@ static bool mightBeAssociated(const Pick *pick, const Origin *origin)
 bool Autoloc3::_tooLowSNR(const Pick *pick) const
 {
 	if ( ! automatic(pick))
+		return false;
+
+	// picks without SNR are allowed when associatePicksWithoutAmplitude is set
+	if (pick->snr <= 0. && _config.associatePicksWithoutAmplitude)
 		return false;
 
 	if (pick->snr < _config.minPickSNR)
@@ -739,8 +750,11 @@ bool Autoloc3::_tooManyRecentPicks(const Pick *newPick) const
 		return false;
 
 	if (newPick->snr <= 0.) {
-		SEISCOMP_DEBUG("_tooManyRecentPicks: new pick without snr amplitude: %s -> ignored  (%g)", newPick->label.c_str(), newPick->snr);
-		return true;
+		if ( ! _config.associatePicksWithoutAmplitude) {
+			SEISCOMP_DEBUG("_tooManyRecentPicks: new pick without snr amplitude: %s -> ignored  (%g)", newPick->label.c_str(), newPick->snr);
+			return true;
+		}
+		// allow picks without snr when associatePicksWithoutAmplitude is set
 	}
 
 	for (const auto& item : pickPool) {
@@ -773,13 +787,13 @@ bool Autoloc3::_tooManyRecentPicks(const Pick *newPick) const
 	// These criteria mean that if within the time span there
 	// were 10 Picks with SNR X
 	weightedSum *= 2*0.07; // TODO: Make 0.07 configurable?
-	if (newPick->snr < weightedSum) {
+	if (newPick->snr > 0. && newPick->snr < weightedSum) {
 		SEISCOMP_DEBUG("_tooManyRecentPicks: %s      %.2f < %.2f",
 			      newPick->label.c_str(), newPick->snr, weightedSum);
 		return true;
 	}
 
-	if (newPick->snr < prevThreshold) {
+	if (newPick->snr > 0. && newPick->snr < prevThreshold) {
 		SEISCOMP_DEBUG("_tooManyRecentPicks: %s   XX %.2f < %.2f",
 			       newPick->label.c_str(), newPick->snr, prevThreshold);
 		return true;
@@ -1160,6 +1174,12 @@ OriginPtr Autoloc3::_tryAssociate(const Pick *pick)
 	for (const Association& asso : associations) {
 		if ( ! (asso.origin->imported))
 			continue;
+		// Respect pick phase hint: S-hinted picks only associate as S,
+		// P-hinted picks only associate as P/PKP.
+		if (pickIsSPhase(pick) && asso.phase != "S")
+			continue;
+		if (pickIsPPhase(pick) && asso.phase != "P" && asso.phase != "PKP")
+			continue;
 		OriginPtr associatedOrigin = new Origin(*asso.origin);
 
 		bool success = _associate(associatedOrigin.get(), pick, asso.phase);
@@ -1190,11 +1210,18 @@ OriginPtr Autoloc3::_tryAssociate(const Pick *pick)
 		if (asso.affinity < _config.minPickAffinity)
 			continue;
 
+		// Respect pick phase hint: S-hinted picks only associate as S,
+		// P-hinted picks only associate as P/PKP.
+		if (pickIsSPhase(pick) && asso.phase != "S")
+			continue;
+		if (pickIsPPhase(pick) && asso.phase != "P" && asso.phase != "PKP")
+			continue;
+
 		// do not relocate imported origins, only associate picks
 		if (associatedOrigin->imported)
 			break;
 
-		if (asso.phase == "P" || asso.phase == "PKP") {
+		if (asso.phase == "P" || asso.phase == "PKP" || asso.phase == "S") {
 			SEISCOMP_DEBUG_S(" *** " + pick->label);
 			SEISCOMP_DEBUG_S(" *** " + printOneliner(associatedOrigin.get())+"  ph="+asso.phase);
 			bool success = _associate(associatedOrigin.get(), pick, asso.phase);
@@ -1388,7 +1415,7 @@ Origin *Autoloc3::_findEquivalent(const Origin *origin)
 bool Autoloc3::_process(const Pick *pick)
 {
 	// process a pick
-	if ( ! valid(pick) ) {
+	if ( ! valid(pick, _config.associatePicksWithoutAmplitude) ) {
 		SEISCOMP_DEBUG("invalid pick %s", pick->label.c_str());
 		return false;
 	}
@@ -2138,6 +2165,10 @@ bool Autoloc3::_associate(Origin *origin, const Pick *pick, const std::string &p
 		if ( !travelTimeP(origin->hypocenter.lat, origin->hypocenter.lon, origin->hypocenter.dep, station->lat, station->lon, 0, delta, tt))
 			return false;
 	}
+	else if (phase=="S") {
+		if ( !travelTimeS(origin->hypocenter.lat, origin->hypocenter.lon, origin->hypocenter.dep, station->lat, station->lon, 0, delta, tt))
+			return false;
+	}
 	else {
 		SEISCOMP_WARNING_S("_associate got " + phase + " phase - ignored");
 		return false;
@@ -2169,6 +2200,9 @@ bool Autoloc3::_associate(Origin *origin, const Pick *pick, const std::string &p
 			SEISCOMP_INFO("origin %ld: excluding pick %s because 105<delta<125", copy->id, pick->label.c_str());
 			arr.excluded = Arrival::UnusedPhase;
 		}
+	}
+	else if (arr.phase == "S") {
+		// S phases are used like P phases, no PKP-specific exclusion
 	}
 	else {
 		arr.excluded = Arrival::UnusedPhase;
@@ -2307,21 +2341,39 @@ bool Autoloc3::_addMorePicks(Origin *origin, bool keepDepth)
 		if ( ignored(pick))
 			continue;
 
-		// check if for that station we already have a P/PKP pick
+		// check if for that station we already have a P/PKP/S pick
 		std::string x = pick->station()->net + "." + pick->station()->code + ":";
-		if (have.count(x+"P") || have.count(x+"PKP"))
+		if (have.count(x+"P") || have.count(x+"PKP") || have.count(x+"S"))
 			continue;
 
-		if ( pick->amp <= 0. || pick->snr <= 0.)
-			continue;
+		if ( pick->amp <= 0. || pick->snr <= 0.) {
+			if ( ! _config.associatePicksWithoutAmplitude)
+				continue;
+		}
 		if (_tooLowSNR(pick))
 			continue;
 		if (_blacklisted(pick))
 			continue;
 //		if (pick->origin()) // associated to another origin?
 //			continue;
-		if ( ! _associate(origin, pick, "P") &&
-		     ! _associate(origin, pick, "PKP"))
+		// pick phase hint determines which phases to try
+		bool tryP = pickIsPPhase(pick);
+		bool tryS = pickIsSPhase(pick);
+		if ( ! tryP && ! tryS ) {
+			// no phase hint: try all
+			tryP = true;
+			tryS = true;
+		}
+
+		bool associated = false;
+		if (tryP) {
+			if (_associate(origin, pick, "P")) associated = true;
+			if (_associate(origin, pick, "PKP")) associated = true;
+		}
+		if (tryS && !associated) {
+			if (_associate(origin, pick, "S")) associated = true;
+		}
+		if (!associated)
 			continue;
 
 		picksAdded ++;
@@ -2751,6 +2803,32 @@ static bool is_PKP_arrival(const Arrival &arr)
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
 
+// >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+static bool is_S_arrival(const Arrival &arr)
+{
+	return (arr.phase == "S"   ||
+		arr.phase == "ScS" ||
+		arr.phase == "SS"  ||
+		arr.phase == "SKS");
+}
+// <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+// Return true if the pick's phase hint indicates an S phase.
+static bool pickIsSPhase(const Pick *pick)
+{
+	return !pick->phase.empty() && pick->phase.substr(0,1) == "S";
+}
+
+// Return true if the pick's phase hint indicates a P phase.
+static bool pickIsPPhase(const Pick *pick)
+{
+	return !pick->phase.empty() && pick->phase.substr(0,1) == "P";
+}
+
+
+
+
 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
@@ -2764,7 +2842,7 @@ bool Autoloc3::_residualOK(const Arrival &arr, double minFactor, double maxFacto
 		maxResidual *= 2;
 	}
 
-	if ( is_P_arrival(arr) ) {
+	if ( is_P_arrival(arr) || is_S_arrival(arr) ) {
 		// Autoloc 2 hack for regional phases, to allow use of Pg (sometimes even S)
 		// as Pn by increasing maxResidual. Which --in principle-- is bad but may be
 		// better than leaving those phases out completely.

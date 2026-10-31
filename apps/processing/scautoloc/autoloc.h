@@ -203,6 +203,12 @@ class Autoloc3 {
 			bool adoptManualOriginsFixedDepth;
 			bool useImportedOrigins{false};
 
+			// Allow picks without matching amplitude types to be
+			// processed for association. Needed e.g. for S-phase
+			// picks whose amplitudes are of a type not configured
+			// in autoloc.amplTypeAbs/amplTypeSNR.
+			bool associatePicksWithoutAmplitude{false};
+
 			// enable the XXL feature
 			bool xxlEnabled{false};
 

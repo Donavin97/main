@@ -492,8 +492,8 @@ double originScore(const Origin *origin, double maxRMS, double networkSizeKm)
 			snr = 10; // make this configureable
 
 		double normamp = pick->normamp;
-		if (manual(pick.get()) && normamp <= 0)
-			normamp = 1; // make this configureable
+		if (normamp <= 0)
+			normamp = 1; // default for picks without amplitude info
 
 		double snrScore = log10(snr);
 

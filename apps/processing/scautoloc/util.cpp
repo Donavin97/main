@@ -181,6 +181,41 @@ bool travelTimeP(double lat1, double lon1, double dep1, double lat2, double lon2
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
 
+// >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+bool travelTimeS(double lat1, double lon1, double dep1, double lat2, double lon2, double alt2, double delta, TravelTime &result)
+{
+	static Seiscomp::TravelTimeTable ttt;
+
+	Seiscomp::TravelTimeList *ttlist { nullptr };
+
+	try {
+		ttlist = ttt.compute(lat1, lon1, std::max(dep1, 0.01), lat2, lon2, alt2);
+	}
+	catch ( std::out_of_range & ) {
+		return false;
+	}
+	if ( ! ttlist)
+		return false;
+
+	for (auto& tt : *ttlist) {
+		if (tt.phase == "S") {
+			result = tt;
+			delete ttlist;
+			return true;
+		}
+		if (tt.phase.substr(0,2) == "SK") {
+			result = tt;
+			delete ttlist;
+			return true;
+		}
+	}
+	delete ttlist;
+
+	return false;
+}
+// <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>

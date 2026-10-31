@@ -29,7 +29,7 @@ class AssociationVector : public std::vector<Association>
 };
 
 
-// Simple pick-to-origin associator. Can only associate P phases.
+// Simple pick-to-origin associator. Can associate P and S phases.
 //
 // TODO: Also would be good to be able to associate all picks to one origin,
 // also for other phases than P

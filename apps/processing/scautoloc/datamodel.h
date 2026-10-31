@@ -65,7 +65,7 @@ class Pick : public Seiscomp::Core::BaseObject
 
 		static size_t count();
 
-		/* const */ std::string id, label, net, sta, loc, cha;
+		/* const */ std::string id, label, net, sta, loc, cha, phase;
 		const Station *station() const { return _station.get(); }
 		void setStation(const Station *sta) const;
 
